@@ -10,6 +10,7 @@ import { TreatmentDetailPage } from './pages/TreatmentDetailPage';
 import { ContactPage } from './pages/ContactPage';
 import { PrivacyPage } from './pages/PrivacyPage';
 import { AboutPage } from './pages/AboutPage';
+import { StaffAppointmentsPage } from './pages/StaffAppointmentsPage';
 
 // Helper component to scroll window to top on route change
 function ScrollToTop() {
@@ -56,6 +57,7 @@ export default function App() {
             <Route path="/contact" element={<ContactPage onOpenAppointment={handleOpenAppointment} />} />
             <Route path="/privacy" element={<PrivacyPage />} />
             <Route path="/about" element={<AboutPage onOpenAppointment={handleOpenAppointment} />} />
+            <Route path="/staff/appointments" element={<StaffAppointmentsPage />} />
             <Route path="*" element={<HomePage onOpenAppointment={handleOpenAppointment} />} />
           </Routes>
         </main>

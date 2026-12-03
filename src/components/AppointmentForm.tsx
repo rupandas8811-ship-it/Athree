@@ -1,13 +1,61 @@
 import React, { useState } from 'react';
 import { TREATMENT_CATEGORIES, TREATMENTS, ATHREE_HOSPITAL_CONFIG } from '../data/hospitalData';
 import { AppointmentRequest } from '../types/hospital';
-import { Calendar, Clock, User, Phone, MessageSquare, CheckCircle, AlertCircle, ArrowRight, PhoneCall } from 'lucide-react';
+import { Calendar, Clock, User, Phone, MessageSquare, CheckCircle, AlertCircle, ArrowRight } from 'lucide-react';
 
 interface AppointmentFormProps {
   initialTreatmentId?: string;
   onSuccess?: () => void;
   className?: string;
   compact?: boolean;
+}
+
+interface SubmittedAppointmentInfo {
+  bookingReference: string;
+  patientName: string;
+  mobileNumber: string;
+  treatmentTitle: string;
+  preferredDate: string;
+  preferredTime: string;
+  whatsappOpened: boolean;
+}
+
+export function buildWhatsAppBookingMessage(info: {
+  bookingReference: string;
+  patientName: string;
+  mobileNumber: string;
+  treatmentTitle: string;
+  preferredDate: string;
+  preferredTime: string;
+}): string {
+  return [
+    'Hello Athree Hospital,',
+    '',
+    'I would like to confirm my appointment request.',
+    '',
+    `Booking Reference: ${info.bookingReference}`,
+    `Patient Name: ${info.patientName}`,
+    `Mobile Number: ${info.mobileNumber}`,
+    `Treatment: ${info.treatmentTitle}`,
+    `Preferred Date: ${info.preferredDate}`,
+    `Preferred Time: ${info.preferredTime}`,
+    '',
+    'Please contact me to confirm the appointment.',
+    '',
+    'Thank you.'
+  ].join('\n');
+}
+
+export function buildWhatsAppBookingUrl(info: {
+  bookingReference: string;
+  patientName: string;
+  mobileNumber: string;
+  treatmentTitle: string;
+  preferredDate: string;
+  preferredTime: string;
+}): string {
+  const message = buildWhatsAppBookingMessage(info);
+  return `https://wa.me/${ATHREE_HOSPITAL_CONFIG.whatsapp}?text=${encodeURIComponent(message)}`;
 }
 
 export const AppointmentForm: React.FC<AppointmentFormProps> = ({
@@ -22,7 +70,7 @@ export const AppointmentForm: React.FC<AppointmentFormProps> = ({
     patientName: '',
     mobileNumber: '',
     preferredDate: tomorrowStr,
-    preferredTime: '10:00 AM - 12:00 PM',
+    preferredTime: 'Morning (10:00 AM - 1:00 PM)',
     treatmentId: initialTreatmentId || 'hernia-repair',
     treatmentTitle: TREATMENTS[initialTreatmentId]?.title || 'Hernia Repair',
     notes: '',
@@ -31,7 +79,7 @@ export const AppointmentForm: React.FC<AppointmentFormProps> = ({
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [submittedData, setSubmittedData] = useState<{ id: string; name: string; date: string; treatment: string } | null>(null);
+  const [submittedData, setSubmittedData] = useState<SubmittedAppointmentInfo | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const handleTreatmentChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -52,11 +100,17 @@ export const AppointmentForm: React.FC<AppointmentFormProps> = ({
       errs.patientName = 'Name must be at least 2 characters';
     }
 
-    const cleanPhone = formData.mobileNumber.replace(/\D/g, '');
+    let cleanPhone = formData.mobileNumber.replace(/\D/g, '');
+    if (cleanPhone.length === 12 && cleanPhone.startsWith('91')) {
+      cleanPhone = cleanPhone.slice(2);
+    } else if (cleanPhone.length === 11 && cleanPhone.startsWith('0')) {
+      cleanPhone = cleanPhone.slice(1);
+    }
+
     if (!cleanPhone) {
       errs.mobileNumber = 'Please enter mobile number';
-    } else if (cleanPhone.length < 10) {
-      errs.mobileNumber = 'Please enter a valid 10-digit mobile number';
+    } else if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
+      errs.mobileNumber = 'Please enter a valid 10-digit Indian mobile number';
     }
 
     if (!formData.preferredDate) {
@@ -71,6 +125,21 @@ export const AppointmentForm: React.FC<AppointmentFormProps> = ({
     return Object.keys(errs).length === 0;
   };
 
+  const triggerWhatsAppRedirect = (url: string): boolean => {
+    try {
+      const link = document.createElement('a');
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitError(null);
@@ -80,7 +149,6 @@ export const AppointmentForm: React.FC<AppointmentFormProps> = ({
     setIsSubmitting(true);
 
     try {
-      // Send to backend API
       const response = await fetch('/api/appointments', {
         method: 'POST',
         headers: {
@@ -89,96 +157,119 @@ export const AppointmentForm: React.FC<AppointmentFormProps> = ({
         body: JSON.stringify(formData)
       });
 
+      const contentType = response.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error('Appointment server did not return a valid confirmation response.');
+      }
+
       const data = await response.json();
 
-      if (response.ok && data.success) {
-        const refId = data.appointment?.id || `ATH-${Math.floor(100000 + Math.random() * 900000)}`;
-        setSubmittedData({
-          id: refId,
-          name: formData.patientName,
-          date: formData.preferredDate,
-          treatment: formData.treatmentTitle
-        });
-        if (onSuccess) onSuccess();
-      } else {
-        // Fallback client confirmation if server route is offline in pure client preview
-        const refId = `ATH-${Math.floor(100000 + Math.random() * 900000)}`;
-        setSubmittedData({
-          id: refId,
-          name: formData.patientName,
-          date: formData.preferredDate,
-          treatment: formData.treatmentTitle
-        });
-        if (onSuccess) onSuccess();
+      if (!response.ok || !data.success || !data.appointment?.booking_reference) {
+        throw new Error(
+          data?.message ||
+            'We could not save your appointment request at this moment. Please try again or call our helpline.'
+        );
       }
-    } catch (err) {
-      // Resilient fallback client response
-      const refId = `ATH-${Math.floor(100000 + Math.random() * 900000)}`;
+
+      const saved = data.appointment;
+      const bookingInfo = {
+        bookingReference: saved.booking_reference,
+        patientName: saved.patient_name || formData.patientName.trim(),
+        mobileNumber: saved.mobile_number || formData.mobileNumber.trim(),
+        treatmentTitle: saved.treatment_title || formData.treatmentTitle,
+        preferredDate: saved.preferred_date || formData.preferredDate,
+        preferredTime: saved.preferred_time || formData.preferredTime || 'Morning (10:00 AM - 1:00 PM)'
+      };
+
+      const whatsappUrl = buildWhatsAppBookingUrl(bookingInfo);
+
+      // Automatically open WhatsApp only after confirmed server/database save
+      const opened = triggerWhatsAppRedirect(whatsappUrl);
+
       setSubmittedData({
-        id: refId,
-        name: formData.patientName,
-        date: formData.preferredDate,
-        treatment: formData.treatmentTitle
+        ...bookingInfo,
+        whatsappOpened: opened
       });
+
       if (onSuccess) onSuccess();
+    } catch (err: any) {
+      setSubmitError(
+        err?.message ||
+          'Unable to save your appointment request right now. Please try again or call our 24/7 helpline at ' +
+            ATHREE_HOSPITAL_CONFIG.phone
+      );
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const getWhatsAppMessageUrl = () => {
-    if (!submittedData) return `https://wa.me/${ATHREE_HOSPITAL_CONFIG.whatsapp}`;
-    const text = `Hello Athree Hospital, I booked an appointment enquiry (Ref: ${submittedData.id}) for ${submittedData.name} regarding ${submittedData.treatment} on ${submittedData.date}. Please confirm my slot.`;
-    return `https://wa.me/${ATHREE_HOSPITAL_CONFIG.whatsapp}?text=${encodeURIComponent(text)}`;
-  };
-
   if (submittedData) {
+    const whatsappUrl = buildWhatsAppBookingUrl(submittedData);
+
     return (
       <div className={`bg-white rounded-2xl p-6 sm:p-8 border border-emerald-100 shadow-xl text-center ${className}`}>
         <div className="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto mb-4">
           <CheckCircle className="w-10 h-10" />
         </div>
-        <span className="inline-block px-3 py-1 bg-emerald-50 text-emerald-700 font-semibold text-xs rounded-full mb-2">
-          Appointment Request Received
+        <span className="inline-block px-3 py-1 bg-amber-50 text-amber-800 border border-amber-200 font-semibold text-xs rounded-full mb-2">
+          Appointment Request Pending Confirmation
         </span>
-        <h3 className="text-2xl font-bold text-slate-900 mb-2">Thank You, {submittedData.name}!</h3>
-        <p className="text-slate-600 text-sm max-w-md mx-auto mb-6">
-          Your appointment enquiry for <strong className="text-blue-900">{submittedData.treatment}</strong> on <strong>{submittedData.date}</strong> has been submitted.
+        <h3 className="text-2xl font-bold text-slate-900 mb-2">Thank You, {submittedData.patientName}!</h3>
+
+        {submittedData.whatsappOpened ? (
+          <p className="text-slate-700 text-sm max-w-md mx-auto mb-3 font-medium">
+            Your appointment request has been successfully submitted. WhatsApp is opening to send your booking details to Athree Hospital.
+          </p>
+        ) : null}
+
+        <p className="text-slate-600 text-xs sm:text-sm max-w-md mx-auto mb-6">
+          Your appointment request is saved. Please click below to send your appointment details through WhatsApp if it did not open automatically.
         </p>
 
         <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 mb-6 text-left max-w-md mx-auto text-xs space-y-2">
           <div className="flex justify-between">
             <span className="text-slate-500">Booking Reference:</span>
-            <span className="font-mono font-bold text-blue-900">{submittedData.id}</span>
+            <span className="font-mono font-bold text-blue-900">{submittedData.bookingReference}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-slate-500">Treatment:</span>
+            <span className="font-semibold text-slate-800">{submittedData.treatmentTitle}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-slate-500">Preferred Slot:</span>
+            <span className="font-medium text-slate-800">
+              {submittedData.preferredDate} · {submittedData.preferredTime}
+            </span>
           </div>
           <div className="flex justify-between">
             <span className="text-slate-500">Hospital Contact:</span>
             <span className="font-medium text-slate-800">{ATHREE_HOSPITAL_CONFIG.phone}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-slate-500">Status:</span>
-            <span className="text-amber-600 font-semibold">Pending Phone Confirmation</span>
+            <span className="text-slate-500">Request Status:</span>
+            <span className="text-amber-700 font-semibold">Pending Hospital Confirmation</span>
           </div>
         </div>
 
         <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
           <a
-            href={getWhatsAppMessageUrl()}
+            href={whatsappUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="w-full sm:w-auto px-5 py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-sm rounded-xl transition-colors inline-flex items-center justify-center gap-2 shadow-sm"
+            className="w-full sm:w-auto px-5 py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm rounded-xl transition-colors inline-flex items-center justify-center gap-2 shadow-sm"
           >
             <MessageSquare className="w-4 h-4" />
-            Send via WhatsApp
+            Send Appointment Details via WhatsApp
           </a>
           <button
+            type="button"
             onClick={() => {
               setSubmittedData(null);
               setFormData({
                 patientName: '',
                 mobileNumber: '',
                 preferredDate: tomorrowStr,
-                preferredTime: '10:00 AM - 12:00 PM',
+                preferredTime: 'Morning (10:00 AM - 1:00 PM)',
                 treatmentId: initialTreatmentId || 'hernia-repair',
                 treatmentTitle: TREATMENTS[initialTreatmentId]?.title || 'Hernia Repair',
                 notes: '',
@@ -187,7 +278,7 @@ export const AppointmentForm: React.FC<AppointmentFormProps> = ({
             }}
             className="w-full sm:w-auto px-5 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-sm rounded-xl transition-colors"
           >
-            Book Another Appointment
+            Book Another Request
           </button>
         </div>
       </div>
@@ -223,7 +314,7 @@ export const AppointmentForm: React.FC<AppointmentFormProps> = ({
               placeholder="e.g. Ramesh Kumar"
               value={formData.patientName}
               onChange={(e) => setFormData({ ...formData, patientName: e.target.value })}
-              className={`w-full pl-9 pr-4 py-2.5 text-sm bg-slate-50 border ${errors.patientName ? 'border-rose-400 bg-rose-50/20' : 'border-slate-200'} rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600 transition-all`}
+              className={`w-full pl-9 pr-4 py-2.5 text-sm bg-slate-50 border ${errors.patientName ? 'border-rose-400 bg-rose-50/20' : 'border-slate-200'} rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600 transition-all text-slate-900`}
             />
           </div>
           {errors.patientName && <p className="text-rose-500 text-xs mt-1">{errors.patientName}</p>}
@@ -241,7 +332,7 @@ export const AppointmentForm: React.FC<AppointmentFormProps> = ({
               placeholder="10-digit mobile number"
               value={formData.mobileNumber}
               onChange={(e) => setFormData({ ...formData, mobileNumber: e.target.value })}
-              className={`w-full pl-9 pr-4 py-2.5 text-sm bg-slate-50 border ${errors.mobileNumber ? 'border-rose-400 bg-rose-50/20' : 'border-slate-200'} rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600 transition-all`}
+              className={`w-full pl-9 pr-4 py-2.5 text-sm bg-slate-50 border ${errors.mobileNumber ? 'border-rose-400 bg-rose-50/20' : 'border-slate-200'} rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600 transition-all text-slate-900`}
             />
           </div>
           {errors.mobileNumber && <p className="text-rose-500 text-xs mt-1">{errors.mobileNumber}</p>}
@@ -282,7 +373,7 @@ export const AppointmentForm: React.FC<AppointmentFormProps> = ({
                 min={new Date().toISOString().split('T')[0]}
                 value={formData.preferredDate}
                 onChange={(e) => setFormData({ ...formData, preferredDate: e.target.value })}
-                className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600 transition-all"
+                className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600 transition-all text-slate-900"
               />
             </div>
             {errors.preferredDate && <p className="text-rose-500 text-xs mt-1">{errors.preferredDate}</p>}
@@ -295,11 +386,11 @@ export const AppointmentForm: React.FC<AppointmentFormProps> = ({
               <select
                 value={formData.preferredTime}
                 onChange={(e) => setFormData({ ...formData, preferredTime: e.target.value })}
-                className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600 transition-all"
+                className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600 transition-all text-slate-900"
               >
-                <option value=" Morning (10:00 AM - 1:00 PM)">Morning (10:00 AM - 1:00 PM)</option>
-                <option value=" Afternoon (2:00 PM - 5:00 PM)">Afternoon (2:00 PM - 5:00 PM)</option>
-                <option value=" Evening (5:00 PM - 8:00 PM)">Evening (5:00 PM - 8:00 PM)</option>
+                <option value="Morning (10:00 AM - 1:00 PM)">Morning (10:00 AM - 1:00 PM)</option>
+                <option value="Afternoon (2:00 PM - 5:00 PM)">Afternoon (2:00 PM - 5:00 PM)</option>
+                <option value="Evening (5:00 PM - 8:00 PM)">Evening (5:00 PM - 8:00 PM)</option>
               </select>
             </div>
           </div>
@@ -316,7 +407,7 @@ export const AppointmentForm: React.FC<AppointmentFormProps> = ({
               placeholder="Provide any context or symptoms (e.g. pain duration, previous reports)..."
               value={formData.notes}
               onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-              className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600 transition-all"
+              className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600 transition-all text-slate-900"
             />
           </div>
         )}
@@ -341,7 +432,7 @@ export const AppointmentForm: React.FC<AppointmentFormProps> = ({
         <button
           type="submit"
           disabled={isSubmitting}
-          className="w-full py-3.5 px-6 bg-blue-900 hover:bg-blue-800 text-white font-semibold text-sm rounded-xl transition-all shadow-md hover:shadow-lg flex items-center justify-center gap-2 group disabled:opacity-70"
+          className="w-full py-3.5 px-6 bg-blue-900 hover:bg-blue-800 text-white font-semibold text-sm rounded-xl transition-all shadow-md hover:shadow-lg flex items-center justify-center gap-2 group disabled:opacity-70 cursor-pointer"
         >
           {isSubmitting ? (
             <span className="inline-flex items-center gap-2">
@@ -353,7 +444,7 @@ export const AppointmentForm: React.FC<AppointmentFormProps> = ({
             </span>
           ) : (
             <>
-              Confirm Appointment Request
+              Submit Appointment Request
               <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
             </>
           )}

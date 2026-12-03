@@ -74,6 +74,7 @@ export interface Doctor {
 
 export interface AppointmentRequest {
   id?: string;
+  bookingReference?: string;
   patientName: string;
   mobileNumber: string;
   preferredDate: string;
@@ -84,6 +85,23 @@ export interface AppointmentRequest {
   consent: boolean;
   status?: 'pending' | 'confirmed' | 'completed';
   createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface AppointmentRecord {
+  id: string;
+  booking_reference: string;
+  patient_name: string;
+  mobile_number: string;
+  treatment_id: string;
+  treatment_title: string;
+  preferred_date: string;
+  preferred_time: string;
+  notes: string;
+  consent: boolean;
+  status: 'pending' | 'confirmed' | 'completed';
+  created_at: string;
+  updated_at: string;
 }
 
 export interface HospitalConfig {

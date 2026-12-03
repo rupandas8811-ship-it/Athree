@@ -134,6 +134,7 @@ export const Footer: React.FC = () => {
           <div className="flex flex-wrap items-center justify-center gap-4 sm:gap-6">
             <Link to="/privacy" className="hover:text-slate-300 transition-colors py-1">Privacy Policy</Link>
             <Link to="/contact" className="hover:text-slate-300 transition-colors py-1">Contact Us</Link>
+            <Link to="/staff/appointments" className="hover:text-slate-300 transition-colors py-1">Staff Portal</Link>
             <span className="flex items-center gap-1 text-slate-400">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> Verified Medical Facility
             </span>
